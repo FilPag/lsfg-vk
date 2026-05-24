@@ -37,6 +37,30 @@ namespace {
         return static_cast<uint64_t>(ts.tv_sec) * 1000ULL +
             static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
     }
+
+    // pick a physical device by name, or the first one if no name was given
+    VkPhysicalDevice pickPhysicalDevice(const Options& opts,
+            const vk::VulkanInstanceFuncs& fi,
+            const std::vector<VkPhysicalDevice>& devices) {
+        if (!opts.gpu.has_value())
+            return devices.front();
+
+        for (const VkPhysicalDevice& device : devices) {
+            VkPhysicalDeviceProperties2 props{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
+            };
+            fi.GetPhysicalDeviceProperties2(device, &props);
+
+            auto& properties = props.properties;
+            std::array<char, 256> devname = std::to_array(properties.deviceName);
+            devname.at(255) = '\0'; // ensure null-termination
+
+            if (std::string(devname.data()) == *opts.gpu)
+                return device;
+        }
+
+        throw ls::error("failed to find specified GPU: " + *opts.gpu);
+    }
 }
 
 int benchmark::run(const Options& opts) {
@@ -59,26 +83,9 @@ int benchmark::run(const Options& opts) {
         const vk::Vulkan vk{
             "lsfg-vk-debug", vk::version{2, 0, 0},
             "lsfg-vk-debug-engine", vk::version{2, 0, 0},
-            [opts](const vk::VulkanInstanceFuncs fi,
+            [&opts](const vk::VulkanInstanceFuncs& fi,
                     const std::vector<VkPhysicalDevice>& devices) {
-                if (!opts.gpu.has_value())
-                    return devices.front();
-
-                for (const VkPhysicalDevice& device : devices) {
-                    VkPhysicalDeviceProperties2 props{
-                        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
-                    };
-                    fi.GetPhysicalDeviceProperties2(device, &props);
-
-                    auto& properties = props.properties;
-                    std::array<char, 256> devname = std::to_array(properties.deviceName);
-                    devname.at(255) = '\0'; // ensure null-termination
-
-                    if (std::string(devname.data()) == *opts.gpu)
-                        return device;
-                }
-
-                throw ls::error("failed to find specified GPU: " + *opts.gpu);
+                return pickPhysicalDevice(opts, fi, devices);
             }
         };
 
